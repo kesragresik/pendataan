@@ -34,6 +34,7 @@ const state = {
   kecamatanColIdx: -1,
   statusColIdx: -1,
   timestampColIdx: -1,
+  docColIdxs: { required: [], either: [] },
   lastUpdated: null
 };
 
@@ -549,10 +550,10 @@ function loadCSVToState(csvContent) {
   const allHeaders = parsed[0].map(h => cleanLeadingSpaces(h).trim());
   const allRows = parsed.slice(1).map(row => row.map(cell => cleanLeadingSpaces(cell)));
 
-  // Cukup tampilkan data sampai kolom "Keterangan Dokumen Kurang" saja di tabel resmi
+  // Cukup tampilkan data sampai kolom "Keterangan Pengisi Form" saja di tabel resmi
   const lastColIdx = allHeaders.findIndex(h => {
     const formatted = formatColumnHeader(h);
-    return formatted === "Keterangan Dokumen Kurang" ||
+    return formatted === "Keterangan Pengisi Form" ||
       /jika belum lengkap|dokumen.*kurang|keterangan.*dokumen/i.test(h);
   });
 
@@ -567,7 +568,7 @@ function loadCSVToState(csvContent) {
   // Simpan data lengkap baris agar kolom berkas fisik dapat diakses di popup/hover badge
   state.rawRows = allRows;
 
-  detectKeyColumns();
+  detectKeyColumns(allHeaders);
   computeKecamatanSummaries();
 
   // Update total data besar di landing hero
@@ -604,17 +605,69 @@ function loadCSVToState(csvContent) {
 }
 
 // Deteksi Kolom-Kolom Kunci
-function detectKeyColumns() {
+function detectKeyColumns(allHeaders = []) {
   state.jenisColIdx = state.rawHeaders.findIndex(h => /jenis|lembaga/i.test(h));
   state.kecamatanColIdx = state.rawHeaders.findIndex(h => /kecamatan/i.test(h));
   state.statusColIdx = state.rawHeaders.findIndex(h => /apakah sudah terisi|lengkap/i.test(h));
   state.timestampColIdx = state.rawHeaders.findIndex(h => /timestamp|waktu|tanggal/i.test(h));
+
+  // Deteksi kolom dokumen fisik (K-N, O, P, Q) untuk validasi kelengkapan otomatis
+  const headersToSearch = allHeaders.length > 0 ? allHeaders : [...state.rawHeaders, ...state.extraHeaders];
+  const extraStartIdx = state.rawHeaders.length;
+  const findDocCol = (pattern, fallbackIdx) => {
+    const relIdx = state.extraHeaders.findIndex(h => pattern.test(h));
+    if (relIdx !== -1) return extraStartIdx + relIdx;
+    return headersToSearch.length > fallbackIdx ? fallbackIdx : -1;
+  };
+
+  state.docColIdxs = {
+    required: [
+      findDocCol(/struktur/i, 10),         // K: Struktur Organisasi
+      findDocCol(/ktp/i, 11),              // L: Foto KTP Pengurus
+      findDocCol(/sertifikat/i, 12),       // M: Sertifikat Tanah
+      findDocCol(/fisik|bangunan/i, 13),   // N: Foto Fisik Bangunan
+      findDocCol(/pbg|imb/i, 16)           // Q: SK PBG/IMB
+    ],
+    either: [
+      findDocCol(/legalitas/i, 14),        // O: Dokumen Legalitas Tempat Ibadah
+      findDocCol(/kemenkumham/i, 15)       // P: SK Kemenkumham
+    ]
+  };
 
   // Default otomatis sorting descending pada kolom timestamp jika ditemukan
   if (state.timestampColIdx !== -1) {
     state.sortColIndex = state.timestampColIdx;
     state.sortAsc = false;
   }
+}
+
+// Cek apakah nilai kolom dokumen bernilai Ada/Lengkap
+function isDocAda(val) {
+  const clean = cleanLeadingSpaces(val || "").trim();
+  if (!clean) return false;
+  return /^ada$/i.test(clean) || /^lengkap$/i.test(clean) || /^https?:\/\//i.test(clean);
+}
+
+// Hitung status kelengkapan berdasarkan dokumen K-N & Q (wajib Ada semua) + minimal salah satu dari O atau P
+function isRowDataLengkap(row) {
+  if (!row) return false;
+  const required = state.docColIdxs && state.docColIdxs.required ? state.docColIdxs.required : [];
+  const either = state.docColIdxs && state.docColIdxs.either ? state.docColIdxs.either : [];
+
+  if (state.extraHeaders && state.extraHeaders.length > 0 && required.length > 0 && either.length > 0) {
+    const allRequiredAda = required.every(idx => idx !== -1 && isDocAda(row[idx]));
+    const anyEitherAda = either.some(idx => idx !== -1 && isDocAda(row[idx]));
+    return allRequiredAda && anyEitherAda;
+  }
+
+  if (state.statusColIdx !== -1) {
+    return (row[state.statusColIdx] || "").trim().toLowerCase().includes("sudah lengkap");
+  }
+  return false;
+}
+
+function getComputedKelengkapanLabel(row) {
+  return isRowDataLengkap(row) ? "Sudah Lengkap" : "Belum Lengkap";
 }
 
 // Hitung Rangkuman 18 Kecamatan Gresik Secara Dinamis
@@ -642,14 +695,11 @@ function computeKecamatanSummaries() {
 
     map[kec].total++;
 
-    // Hitung status kelengkapan
-    if (state.statusColIdx !== -1) {
-      const statusVal = (row[state.statusColIdx] || "").trim().toLowerCase();
-      if (statusVal.includes("sudah lengkap")) {
-        map[kec].lengkap++;
-      } else {
-        map[kec].belum++;
-      }
+    // Hitung status kelengkapan berdasarkan dokumen fisik (K-Q)
+    if (isRowDataLengkap(row)) {
+      map[kec].lengkap++;
+    } else {
+      map[kec].belum++;
     }
 
     // Hitung kategori (Hanya 10 kategori baku resmi)
@@ -1033,20 +1083,19 @@ function applyFilters() {
     });
   }
 
-  // 2. Filter Status Kelengkapan
-  if (state.statusColIdx !== -1 && state.filterStatusVal !== "ALL") {
-    result = result.filter(row => {
-      const val = (row[state.statusColIdx] || "").trim().toLowerCase();
-      return val.includes(state.filterStatusVal.toLowerCase());
-    });
+  // 2. Filter Status Kelengkapan (berdasarkan dokumen K-Q)
+  if (state.filterStatusVal !== "ALL") {
+    const wantLengkap = state.filterStatusVal.toLowerCase() === "sudah lengkap";
+    result = result.filter(row => isRowDataLengkap(row) === wantLengkap);
   }
 
   // 3. Pencarian Bebas di dalam Kecamatan Terpilih
   if (state.searchQuery) {
     result = result.filter(row => {
-      return row.some(cell => {
-        if (!cell) return false;
-        return cell.toString().toLowerCase().includes(state.searchQuery);
+      return row.some((cell, colIdx) => {
+        const val = colIdx === state.statusColIdx ? getComputedKelengkapanLabel(row) : cell;
+        if (!val) return false;
+        return val.toString().toLowerCase().includes(state.searchQuery);
       });
     });
   }
@@ -1056,10 +1105,11 @@ function applyFilters() {
     const idx = state.sortColIndex;
     const isAsc = state.sortAsc;
     const isTimestampCol = (idx === state.timestampColIdx) || /timestamp|waktu|tanggal/i.test(state.rawHeaders[idx] || "");
+    const isStatusCol = (idx === state.statusColIdx);
 
     result.sort((a, b) => {
-      const valA = (a[idx] || "").toString().trim();
-      const valB = (b[idx] || "").toString().trim();
+      const valA = isStatusCol ? getComputedKelengkapanLabel(a) : (a[idx] || "").toString().trim();
+      const valB = isStatusCol ? getComputedKelengkapanLabel(b) : (b[idx] || "").toString().trim();
 
       // Prioritas 1: Jika kolom adalah Timestamp / Tanggal
       if (isTimestampCol) {
@@ -1323,9 +1373,9 @@ function formatColumnHeader(colName) {
     return "Kelengkapan Data";
   }
 
-  // 10. Kolom alasan kekurangan dokumen -> "Keterangan Dokumen Kurang"
+  // 10. Kolom alasan kekurangan dokumen -> "Keterangan Pengisi Form"
   if (/jika belum lengkap|dokumen.*kurang|keterangan.*dokumen/i.test(lower)) {
-    return "Keterangan Dokumen Kurang";
+    return "Keterangan Pengisi Form";
   }
 
   // Terjemahan umum jika ada kolom bahasa Inggris lain
@@ -1450,6 +1500,16 @@ function updateBannerMetrics() {
     metricFiltered.textContent = state.filteredRows.length.toLocaleString("id-ID");
   }
 
+  const statsBanner = document.getElementById("statsBanner");
+  if (statsBanner) {
+    const hasActiveFilter = Boolean(
+      (state.searchQuery && state.searchQuery.trim() !== "") ||
+      state.filterJenisVal !== "ALL" ||
+      state.filterStatusVal !== "ALL"
+    );
+    statsBanner.classList.toggle("is-filtered", hasActiveFilter);
+  }
+
   if (metricLastSync && state.lastUpdated) {
     metricLastSync.textContent = formatTimeWIB(state.lastUpdated);
   }
@@ -1458,10 +1518,9 @@ function updateBannerMetrics() {
   let lengkapCount = 0;
   let belumCount = 0;
 
-  if (state.statusColIdx !== -1 && total > 0) {
+  if (total > 0) {
     state.kecamatanAllRows.forEach(row => {
-      const statusVal = (row[state.statusColIdx] || "").trim().toLowerCase();
-      if (statusVal.includes("sudah lengkap")) {
+      if (isRowDataLengkap(row)) {
         lengkapCount++;
       } else {
         belumCount++;
@@ -1496,17 +1555,9 @@ function updateBannerMetrics() {
 let popoverHideTimeout = null;
 
 function renderKelengkapanBadge(row, globalRowIdx) {
-  const statusVal = cleanLeadingSpaces(row[state.statusColIdx] || "").trim();
-  const lowerVal = statusVal.toLowerCase();
-  const isLengkap = lowerVal.includes("sudah lengkap");
-  const isBelum = lowerVal.includes("belum lengkap");
-
-  if (!isLengkap && !isBelum && !statusVal) {
-    return `<span style="color:var(--text-light);">-</span>`;
-  }
-
-  const badgeClass = isLengkap ? "badge-lengkap" : (isBelum ? "badge-belum" : "badge-lembaga");
-  const labelText = isLengkap ? "✓ Sudah Lengkap" : (isBelum ? "⚠ Belum Lengkap" : escapeHTML(statusVal));
+  const isLengkap = isRowDataLengkap(row);
+  const badgeClass = isLengkap ? "badge-lengkap" : "badge-belum";
+  const labelText = isLengkap ? "✓ Sudah Lengkap" : "⚠ Belum Lengkap";
 
   return `
     <div class="kelengkapan-cell-wrap">
@@ -1522,10 +1573,6 @@ function renderKelengkapanBadge(row, globalRowIdx) {
 }
 
 function buildKelengkapanPopoverContent(row) {
-  const statusVal = cleanLeadingSpaces(row[state.statusColIdx] || "").trim();
-  const lowerVal = statusVal.toLowerCase();
-  const isLengkap = lowerVal.includes("sudah lengkap");
-
   // Ambil catatan alasan kekurangan dokumen (kolom keterangan dokumen kurang)
   let ketKurang = "";
   const ketColIdx = state.rawHeaders.findIndex(h => /jika belum lengkap|dokumen.*kurang|keterangan.*dokumen/i.test(h));
@@ -1583,7 +1630,7 @@ function buildKelengkapanPopoverContent(row) {
     <div class="popover-header">
       <span class="popover-sub">Rincian Dokumen</span>
     </div>
-    ${hasKetKurang ? `<div class="popover-note"><strong>Catatan Kurang:</strong> ${escapeHTML(ketKurang)}</div>` : ''}
+    ${hasKetKurang ? `<div class="popover-note"><strong>Keterangan dari Pengisi Form:</strong> ${escapeHTML(ketKurang)}</div>` : ''}
     <ul class="popover-doc-list">
       ${docItemsHtml}
     </ul>
@@ -1713,9 +1760,6 @@ window.openDocDetailModal = function (globalRowIdx) {
   const desa = row[5] || "";
   const alamat = row[6] || "";
   const pengurus = row[7] || "";
-  const statusVal = row[state.statusColIdx] || "";
-  const isLengkap = statusVal.toLowerCase().includes("sudah lengkap");
-  const isBelum = statusVal.toLowerCase().includes("belum lengkap");
 
   // Keterangan dokumen kurang
   const ketColIdx = state.rawHeaders.findIndex(h => /jika belum lengkap|dokumen.*kurang|keterangan.*dokumen/i.test(h));
@@ -1784,7 +1828,7 @@ window.openDocDetailModal = function (globalRowIdx) {
       <div style="font-size: 1.15rem; flex-shrink: 0;">⚠</div>
       <div>
         <div style="font-weight: 700; margin-bottom: 0.2rem;">
-          Catatan Kekurangan Dokumen:
+          Keterangan dari Pengisi Form:
         </div>
         <div style="word-break: break-word;">
           ${escapeHTML(ketKurang)}
@@ -2133,7 +2177,10 @@ function exportToExcel() {
     const emptyRow = [];
     const exportHeaders = ["No", ...state.rawHeaders.map(formatColumnHeader)];
     const exportRows = dataToExport.map((row, idx) => {
-      const formattedCells = state.rawHeaders.map((_, colIdx) => cleanLeadingSpaces(row[colIdx] || ""));
+      const formattedCells = state.rawHeaders.map((_, colIdx) => {
+        if (colIdx === state.statusColIdx) return getComputedKelengkapanLabel(row);
+        return cleanLeadingSpaces(row[colIdx] || "");
+      });
       return [idx + 1, ...formattedCells];
     });
     const exportData = [titleRow1, titleRow2, emptyRow, exportHeaders, ...exportRows];
@@ -2313,7 +2360,10 @@ function exportToPDF() {
     // Header tabel (Bahasa Indonesia)
     const exportHeaders = ["No", ...state.rawHeaders.map(formatColumnHeader)];
     const exportRows = dataToExport.map((row, idx) => {
-      const formattedCells = state.rawHeaders.map((_, colIdx) => cleanLeadingSpaces(row[colIdx] || "-"));
+      const formattedCells = state.rawHeaders.map((_, colIdx) => {
+        if (colIdx === state.statusColIdx) return getComputedKelengkapanLabel(row);
+        return cleanLeadingSpaces(row[colIdx] || "-");
+      });
       return [idx + 1, ...formattedCells];
     });
 
@@ -2406,12 +2456,12 @@ async function syncOnlineData(isManual = false) {
       if (isFileProtocol) {
         updateStatus("active", `Data Aktif (${state.rawRows.length.toLocaleString("id-ID")} Data)`);
         if (isManual) {
-          showToast(`Menampilkan seluruh ${state.rawRows.length.toLocaleString("id-ID")} data. Browser membatasi sinkronisasi langsung pada protokol file:// lokal karena kebijakan keamanan origin. Sinkronisasi data otomatis aktif penuh saat di-deploy ke GitHub Pages.`, "info");
+          showToast(`Menampilkan seluruh ${state.rawRows.length.toLocaleString("id-ID")} data. Sinkronisasi data otomatis hanya berlaku di https://kesragresik.github.io/pendataan/.`, "error");
         }
       } else {
         updateStatus("active", `Terhubung (${state.rawRows.length.toLocaleString("id-ID")} Data)`);
         if (isManual) {
-          showToast("Data sudah yang paling mutakhir atau server sedang sibuk. Menampilkan data tersimpan.", "info");
+          showToast("Data sudah yang paling mutakhir atau server sedang sibuk. Menampilkan data tersimpan.", "warning");
         }
       }
       return true;
@@ -2428,13 +2478,37 @@ function showToast(message, type = "info") {
   const container = document.getElementById("toastContainer");
   if (!container) return;
 
-  const toast = document.createElement("div");
-  toast.className = `toast ${type === 'error' ? 'toast-error' : ''}`;
+  const validTypes = ["success", "info", "warning", "error"];
+  const toastType = validTypes.includes(type) ? type : "info";
 
-  toast.innerHTML = `
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+  const icons = {
+    success: `
       <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
       <polyline points="22 4 12 14.01 9 11.01"></polyline>
+    `,
+    info: `
+      <circle cx="12" cy="12" r="10"></circle>
+      <line x1="12" y1="16" x2="12" y2="12"></line>
+      <line x1="12" y1="8" x2="12.01" y2="8"></line>
+    `,
+    warning: `
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+      <line x1="12" y1="9" x2="12" y2="13"></line>
+      <line x1="12" y1="17" x2="12.01" y2="17"></line>
+    `,
+    error: `
+      <circle cx="12" cy="12" r="10"></circle>
+      <line x1="15" y1="9" x2="9" y2="15"></line>
+      <line x1="9" y1="9" x2="15" y2="15"></line>
+    `
+  };
+
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${toastType}`;
+
+  toast.innerHTML = `
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      ${icons[toastType]}
     </svg>
     <span>${escapeHTML(message)}</span>
   `;
