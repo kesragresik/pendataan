@@ -2521,8 +2521,17 @@ td.col-jenis {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.5rem;
   font-size: 0.725rem;
   padding: 0.2rem 0;
+}
+
+.popover-doc-item.doc-excluded {
+  margin-top: 0.15rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 6px;
+  border: 1px dashed var(--border-color);
+  background-color: var(--bg-subtle);
 }
 
 .popover-doc-name {
@@ -2530,10 +2539,26 @@ td.col-jenis {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.popover-doc-title-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 175px;
+}
+
+.popover-excluded-tag {
+  font-size: 0.6rem;
+  font-weight: 700;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background-color: rgba(100, 116, 139, 0.14);
+  color: var(--text-muted);
+  border: 1px solid rgba(100, 116, 139, 0.25);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .popover-doc-status {
@@ -2576,12 +2601,40 @@ td.col-jenis {
   margin-top: 0.6rem;
   padding-top: 0.45rem;
   border-top: 1px dashed var(--border-color);
-  font-size: 0.685rem;
-  color: var(--primary-600);
-  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.popover-action-btn {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.72rem;
+  color: var(--primary-600);
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.popover-action-btn:hover {
+  background-color: rgba(5, 150, 105, 0.1);
+  color: var(--primary-700);
+}
+
+[data-theme="dark"] .popover-action-btn {
+  color: #34d399;
+}
+
+[data-theme="dark"] .popover-action-btn:hover {
+  background-color: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
 }
 
 /* ==========================================================================
@@ -2775,6 +2828,11 @@ td.col-jenis {
   transition: var(--transition);
 }
 
+.doc-item-card.doc-excluded {
+  border-style: dashed;
+  background-color: var(--bg-subtle);
+}
+
 .doc-item-card:hover {
   border-color: var(--primary-500);
   background-color: var(--bg-subtle);
@@ -2792,6 +2850,14 @@ td.col-jenis {
   flex-shrink: 0;
 }
 
+.doc-item-title-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
 .doc-item-title {
   font-size: 0.775rem;
   font-weight: 600;
@@ -2799,6 +2865,26 @@ td.col-jenis {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.doc-excluded-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background-color: rgba(100, 116, 139, 0.14);
+  color: var(--text-muted);
+  border: 1px solid rgba(100, 116, 139, 0.25);
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .popover-excluded-tag,
+[data-theme="dark"] .doc-excluded-tag {
+  background-color: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
 }
 
 .doc-badge-pill {

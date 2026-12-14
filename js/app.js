@@ -611,7 +611,7 @@ function detectKeyColumns(allHeaders = []) {
   state.statusColIdx = state.rawHeaders.findIndex(h => /apakah sudah terisi|lengkap/i.test(h));
   state.timestampColIdx = state.rawHeaders.findIndex(h => /timestamp|waktu|tanggal/i.test(h));
 
-  // Deteksi kolom dokumen fisik (K-N, O, P, Q) untuk validasi kelengkapan otomatis
+  // Deteksi kolom dokumen fisik (K-N, O, P) untuk validasi kelengkapan otomatis (Q / SK PBG/IMB Opsional)
   const headersToSearch = allHeaders.length > 0 ? allHeaders : [...state.rawHeaders, ...state.extraHeaders];
   const extraStartIdx = state.rawHeaders.length;
   const findDocCol = (pattern, fallbackIdx) => {
@@ -625,8 +625,7 @@ function detectKeyColumns(allHeaders = []) {
       findDocCol(/struktur/i, 10),         // K: Struktur Organisasi
       findDocCol(/ktp/i, 11),              // L: Foto KTP Pengurus
       findDocCol(/sertifikat/i, 12),       // M: Sertifikat Tanah
-      findDocCol(/fisik|bangunan/i, 13),   // N: Foto Fisik Bangunan
-      findDocCol(/pbg|imb/i, 16)           // Q: SK PBG/IMB
+      findDocCol(/fisik|bangunan/i, 13)    // N: Foto Fisik Bangunan
     ],
     either: [
       findDocCol(/legalitas/i, 14),        // O: Dokumen Legalitas Tempat Ibadah
@@ -648,7 +647,7 @@ function isDocAda(val) {
   return /^ada$/i.test(clean) || /^lengkap$/i.test(clean) || /^https?:\/\//i.test(clean);
 }
 
-// Hitung status kelengkapan berdasarkan dokumen K-N & Q (wajib Ada semua) + minimal salah satu dari O atau P
+// Hitung status kelengkapan berdasarkan dokumen K-N (wajib Ada semua) + minimal salah satu dari O atau P (Q / IMB Opsional)
 function isRowDataLengkap(row) {
   if (!row) return false;
   const required = state.docColIdxs && state.docColIdxs.required ? state.docColIdxs.required : [];
@@ -1572,7 +1571,7 @@ function renderKelengkapanBadge(row, globalRowIdx) {
   `;
 }
 
-function buildKelengkapanPopoverContent(row) {
+function buildKelengkapanPopoverContent(row, rowIdx) {
   // Ambil catatan alasan kekurangan dokumen (kolom keterangan dokumen kurang)
   let ketKurang = "";
   const ketColIdx = state.rawHeaders.findIndex(h => /jika belum lengkap|dokumen.*kurang|keterangan.*dokumen/i.test(h));
@@ -1589,6 +1588,7 @@ function buildKelengkapanPopoverContent(row) {
       const val = cleanLeadingSpaces(row[extraStartIdx + i] || "").trim();
       const icon = getDocIconByHeader(header);
       const shortTitle = getShortDocTitle(header);
+      const isExcluded = isDocExcludedFromCompleteness(header);
 
       let statusClass = "other";
       let statusText = val || "-";
@@ -1609,10 +1609,11 @@ function buildKelengkapanPopoverContent(row) {
       }
 
       return `
-        <li class="popover-doc-item">
+        <li class="popover-doc-item${isExcluded ? ' doc-excluded' : ''}"${isExcluded ? ' title="Berkas IMB tidak memengaruhi status kelengkapan data"' : ''}>
           <span class="popover-doc-name" title="${escapeHTML(header)}">
             <span>${icon}</span>
-            <span>${escapeHTML(shortTitle)}</span>
+            <span class="popover-doc-title-text">${escapeHTML(shortTitle)}</span>
+            ${isExcluded ? '<span class="popover-excluded-tag">Opsional</span>' : ''}
           </span>
           <span class="popover-doc-status ${statusClass}">${escapeHTML(statusText)}</span>
         </li>
@@ -1635,7 +1636,9 @@ function buildKelengkapanPopoverContent(row) {
       ${docItemsHtml}
     </ul>
     <div class="popover-footer">
-      <span>Klik badge untuk rincian lengkap ↗</span>
+      <button type="button" class="popover-action-btn" onclick="openDocDetailModal(${rowIdx})">
+        <span>Lihat Detail Lengkap ↗</span>
+      </button>
     </div>
   `;
 }
@@ -1651,7 +1654,7 @@ function showFloatingDocPopover(badgeBtn, rowIdx) {
 
   clearTimeout(popoverHideTimeout);
 
-  popoverContent.innerHTML = buildKelengkapanPopoverContent(row);
+  popoverContent.innerHTML = buildKelengkapanPopoverContent(row, rowIdx);
 
   floatingPopover.style.display = "block";
   floatingPopover.style.visibility = "hidden";
@@ -1728,6 +1731,10 @@ function getDocIconByHeader(header) {
   return "📄";
 }
 
+function isDocExcludedFromCompleteness(header) {
+  return /pbg|imb/i.test((header || "").trim());
+}
+
 function getShortDocTitle(header) {
   const h = (header || "").trim();
   const lower = h.toLowerCase();
@@ -1773,6 +1780,7 @@ window.openDocDetailModal = function (globalRowIdx) {
       const val = cleanLeadingSpaces(row[extraStartIdx + i] || "").trim();
       const icon = getDocIconByHeader(header);
       const title = getShortDocTitle(header);
+      const isExcluded = isDocExcludedFromCompleteness(header);
 
       let badgeHtml = "";
       if (!val) {
@@ -1793,10 +1801,13 @@ window.openDocDetailModal = function (globalRowIdx) {
       }
 
       return `
-        <div class="doc-item-card">
+        <div class="doc-item-card${isExcluded ? ' doc-excluded' : ''}"${isExcluded ? ' title="Berkas IMB tidak memengaruhi status kelengkapan data"' : ''}>
           <div class="doc-item-left">
             <span class="doc-item-icon">${icon}</span>
-            <span class="doc-item-title" title="${escapeHTML(header)}">${escapeHTML(title)}</span>
+            <div class="doc-item-title-wrap">
+              <span class="doc-item-title" title="${escapeHTML(header)}">${escapeHTML(title)}</span>
+              ${isExcluded ? '<span class="doc-excluded-tag">Opsional</span>' : ''}
+            </div>
           </div>
           <div>${badgeHtml}</div>
         </div>
