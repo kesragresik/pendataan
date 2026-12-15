@@ -2,7 +2,7 @@
   <img src="https://upload.wikimedia.org/wikipedia/commons/3/3f/Lambang_Kabupaten_Gresik.png" alt="Logo Kabupaten Gresik" width="150">
 </p>
 
-<h1 align="center">Sistem Informasi Pendataan Tempat Ibadah & Lembaga Keagamaan</h1>
+<h1 align="center">Hasil Pendataan Tempat Ibadah & Lembaga Keagamaan</h1>
 <h3 align="center">Pemerintah Kabupaten Gresik</h3>
 <p align="center">
   <strong>Bagian Kesejahteraan Rakyat (Kesra) – Sekretariat Daerah Kabupaten Gresik</strong>
